@@ -1,4 +1,4 @@
-﻿# WorkBuddy Manager —— 启动前环境准备（Windows / PowerShell）
+# WorkBuddy Manager —— 启动前环境准备（Windows / PowerShell）
 # 幂等：已就绪的步骤直接跳过。start.ps1 与桌面启动器在启动前都会调用本脚本。
 $ErrorActionPreference = 'Stop'
 # 脚本住在 windows\ 子目录里：项目根（server/、web/out、.env、upstream/ 所在处）
@@ -155,9 +155,34 @@ if (-not $python) {
         if (-not (Test-Path $python)) { throw "[ERROR] 虚拟环境创建失败，请检查网络后重试（windows\prepare.ps1）" }
         & $uvExe pip install -r (Join-Path $root 'server\requirements.txt') --python $python
     } else {
-        Write-Host "[INIT] 正在调用自动更新程序同步依赖与前端产物..." -ForegroundColor Yellow
-        & (Join-Path $scriptDir 'update.ps1')
-        $python = Get-WbPython -Root $root
+        # git clone 场景：没有随包分发的 .tools\uv，也没有预置运行时。
+        # 用本机已装的 Python（3.10+）建一个 .venv 并装依赖 —— 这样
+        # 「git clone + windows\start.cmd」就能直接跑，不依赖任何发布包/联网更新器。
+        $sysPy = $null
+        foreach ($cand in @('py -3.11', 'py -3.12', 'py -3.10', 'python')) {
+            $parts = $cand.Split(' ')
+            $exe = Get-Command $parts[0] -ErrorAction SilentlyContinue
+            if (-not $exe) { continue }
+            try {
+                $ver = & $parts[0] @($parts[1..($parts.Length-1)] | Where-Object { $_ }) --version 2>&1
+            } catch { continue }
+            if ("$ver" -match 'Python 3\.(1[0-9]|[0-9])') {
+                $sysPy = @($parts[0]) + @($parts[1..($parts.Length-1)] | Where-Object { $_ })
+                break
+            }
+        }
+        if (-not $sysPy) {
+            Write-Host "[ERROR] 未找到 Python 3.10+。请先安装 Python（https://www.python.org/downloads/，安装时勾选 Add to PATH），然后重新运行 windows\start.cmd。" -ForegroundColor Red
+            throw 'Python 3.10+ not found'
+        }
+        Write-Host "[INIT] 首次运行，正在用本机 Python 创建 .venv 并安装依赖（约 1-3 分钟）..." -ForegroundColor Cyan
+        $pyExe = $sysPy[0]
+        $pyArgs = @($sysPy[1..($sysPy.Length-1)] | Where-Object { $_ })
+        & $pyExe @pyArgs -m venv .venv
+        $python = Join-Path $root '.venv\Scripts\python.exe'
+        if (-not (Test-Path $python)) { throw "[ERROR] 虚拟环境创建失败（windows\prepare.ps1）" }
+        & $python -m pip install --upgrade pip --quiet
+        & $python -m pip install -r (Join-Path $root 'server\requirements.txt')
     }
 }
 
@@ -176,8 +201,25 @@ if ($python) {
 # 6. 检查前端静态产物，若缺失自动触发同步
 $webIndex = Join-Path $root 'web\out\index.html'
 if (-not (Test-Path $webIndex)) {
-    Write-Host "[WARN] 检测到尚未下载前端页面包，正在调用更新程序自动拉取..." -ForegroundColor Yellow
-    & (Join-Path $scriptDir 'update.ps1')
+    # git clone 场景：web/out 已在仓库里，正常不会走到这里。只有被手动删掉、
+    # 或用了不带产物的分支才会缺 —— 此时提示重建，而不是去拉发布包（本仓库
+    # 没有 Release 资产）。前端代码齐全时直接本地构建即可。
+    if (Test-Path (Join-Path $root 'web\package.json')) {
+        Write-Host "[WARN] 缺少前端产物 web\out。正在本地构建（需要 Node.js 18+，约 2-4 分钟）..." -ForegroundColor Yellow
+        Push-Location (Join-Path $root 'web')
+        try {
+            if (-not (Test-Path 'node_modules')) { npm install --no-audit --no-fund }
+            $env:NEXT_OUTPUT_EXPORT = '1'
+            npm run build
+        } finally {
+            Pop-Location
+        }
+        if (-not (Test-Path $webIndex)) {
+            throw '[ERROR] 前端构建失败：web\out\index.html 仍不存在。请在有 Node.js 的机器上执行 cd web && npm install && set NEXT_OUTPUT_EXPORT=1 && npm run build，再把 web\out 一并提交。'
+        }
+    } else {
+        throw '[ERROR] 缺少前端产物，且没有 web 源码可构建（windows\prepare.ps1）'
+    }
 }
 
 Write-Host "[PREP] 环境准备完成。" -ForegroundColor Green
