@@ -1,0 +1,33 @@
+# WorkBuddy Manager - runtime data, never commit
+data/
+*.db
+*.db-wal
+*.db-shm
+users.json
+.version
+
+# Generated config (contains upstream api key)
+.env
+upstream/config.json
+upstream/auths/
+upstream/data/
+upstream/*.pid
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.runtime/
+.tools/
+
+# Node / Next
+web/node_modules/
+web/.next/
+web/next-env.d.ts
+*.tsbuildinfo
+
+# OS junk
+.DS_Store
+Thumbs.db
+*.log

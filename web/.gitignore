@@ -1,0 +1,6 @@
+﻿node_modules/
+.next/
+# web/out is the prebuilt static bundle that the Python server serves - it is
+# committed on purpose so `git clone` + start.cmd works without a Node build.
+next-env.d.ts
+*.tsbuildinfo
